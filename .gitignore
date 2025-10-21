@@ -1,0 +1,104 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Go workspace file
+go.work
+
+# Compiled binaries
+shortscan
+shortutil
+/shortscan
+/shortutil
+
+# IDE and Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Claude Code
+.claude/
+
+# Environment and Configuration files
+.env
+.env.local
+.env.*.local
+*.env
+config.local.*
+secrets.*
+credentials.*
+
+# Security-sensitive files
+*.key
+*.pem
+*.p12
+*.pfx
+*.asc
+*.gpg
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+*.pub
+known_hosts
+
+# Logs and databases
+*.log
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.cache
+*.bak
+*.backup
+
+# Test outputs and results
+testdata/output/
+results/
+reports/
+scans/
+*.scan
+*.result
+
+# Personal notes and TODO files (not project TODOs)
+notes.txt
+TODO.txt
+personal/
+scratch/
+
+# OS-specific files
+Thumbs.db
+desktop.ini
+.Spotlight-V100
+.Trashes
+
+# Archives (often contain test data)
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+
+# Custom wordlists and rainbow tables (may contain sensitive paths)
+custom_wordlist.txt
+custom_rainbow.txt
+custom_*.txt
+personal_*.txt
