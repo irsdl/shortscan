@@ -51,6 +51,266 @@ git fetch upstream
 # Visit https://github.com/bitquark/shortscan/pulls to verify PR status
 ```
 
+### How to Create Your Own Custom Fork
+
+If you want to create your own enhanced version of shortscan with upstream PRs applied, follow these steps:
+
+#### 1. Initial Setup
+
+```bash
+# Fork the repository on GitHub (click "Fork" button on bitquark/shortscan)
+# Then clone YOUR fork
+git clone https://github.com/YOUR_USERNAME/shortscan.git
+cd shortscan
+
+# Add upstream remote (read-only)
+git remote add upstream https://github.com/bitquark/shortscan.git
+git remote set-url --push upstream no-push  # Prevent accidental pushes to upstream
+
+# Verify remotes
+git remote -v
+# Should show:
+# origin    https://github.com/YOUR_USERNAME/shortscan.git (fetch)
+# origin    https://github.com/YOUR_USERNAME/shortscan.git (push)
+# upstream  https://github.com/bitquark/shortscan.git (fetch)
+# upstream  no-push (push)
+```
+
+#### 2. Create Enhanced Branch
+
+```bash
+# Fetch all branches and PRs
+git fetch upstream
+git fetch origin
+
+# Create your custom branch based on upstream/main
+git checkout -b merge-upstream-prs upstream/main
+
+# Or base it on a specific tag/version
+git checkout -b merge-upstream-prs v0.9.2
+```
+
+#### 3. Apply Upstream PRs
+
+```bash
+# Method 1: Cherry-pick from PR branches (if available)
+git fetch upstream pull/16/head:pr-16
+git fetch upstream pull/23/head:pr-23
+git fetch upstream pull/24/head:pr-24
+
+git cherry-pick pr-16
+git cherry-pick pr-23
+git cherry-pick pr-24
+
+# Method 2: Manually apply patches from PR diffs
+# Visit the PR page, download the .patch file, then:
+curl -L https://github.com/bitquark/shortscan/pull/16.patch | git am
+curl -L https://github.com/bitquark/shortscan/pull/23.patch | git am
+curl -L https://github.com/bitquark/shortscan/pull/24.patch | git am
+
+# Method 3: Manual merge (if conflicts occur)
+git merge pr-16
+# Resolve conflicts if any
+git merge pr-23
+git merge pr-24
+```
+
+#### 4. Add Your Custom Enhancements
+
+```bash
+# Make your custom changes
+nano pkg/shortscan/shortscan.go
+
+# Commit your changes
+git add .
+git commit -m "Add custom enhancements
+
+- Feature 1
+- Feature 2
+- etc."
+
+# Build and test
+go build ./cmd/shortscan
+./shortscan --help
+```
+
+#### 5. Update Documentation
+
+```bash
+# Update README with fork information
+nano README.md
+
+# Add section about:
+# - Applied PRs
+# - Custom features
+# - How to maintain the fork
+
+git add README.md
+git commit -m "Document custom fork and applied PRs"
+```
+
+#### 6. Push to Your Fork
+
+```bash
+# First time push with tracking
+git push -u origin merge-upstream-prs
+
+# Subsequent pushes
+git push
+
+# Push all branches
+git push origin --all
+```
+
+#### 7. Maintain Your Fork
+
+**Keep main branch synced with upstream:**
+```bash
+git checkout main
+git fetch upstream
+git merge upstream/main
+git push origin main
+```
+
+**Update your custom branch with upstream changes:**
+```bash
+git checkout merge-upstream-prs
+git fetch upstream
+
+# Option 1: Rebase (cleaner history)
+git rebase upstream/main
+
+# Option 2: Merge (preserves history)
+git merge upstream/main
+
+# Resolve any conflicts, then push
+git push origin merge-upstream-prs --force-with-lease  # If rebased
+# or
+git push origin merge-upstream-prs  # If merged
+```
+
+**Check if upstream PRs were merged:**
+```bash
+# Fetch latest upstream
+git fetch upstream
+
+# Check if PRs are in upstream/main now
+git log upstream/main --oneline | grep -i "rate limit"
+git log upstream/main --oneline | grep -i "source code"
+
+# If PRs are merged upstream, you can remove them from your branch
+# and just sync with upstream/main
+```
+
+#### 8. Branch Strategy
+
+We recommend this structure:
+
+```
+main                    ← Synced with upstream/main (pristine)
+merge-upstream-prs     ← Your enhanced version (PRs + custom features)
+feature/custom-1       ← Individual feature branches (optional)
+feature/custom-2       ← Individual feature branches (optional)
+```
+
+**Workflow:**
+1. Keep `main` in sync with `upstream/main`
+2. Work on `merge-upstream-prs` for your enhanced version
+3. Create feature branches for experimental features
+4. Merge feature branches into `merge-upstream-prs` when ready
+
+#### 9. Safety Tips
+
+✅ **DO:**
+- Always use `-u origin` when pushing new branches
+- Keep `main` branch clean (synced with upstream)
+- Document all custom changes in README
+- Use `.gitignore` to prevent committing sensitive data
+- Test thoroughly after applying PRs
+
+❌ **DON'T:**
+- Push to `upstream` remote (set to `no-push` for safety)
+- Commit sensitive data (credentials, API keys, etc.)
+- Force push to shared branches
+- Modify `main` branch directly
+
+#### 10. Troubleshooting
+
+**Conflict during PR merge:**
+```bash
+# See what conflicts exist
+git status
+
+# Edit conflicting files
+nano pkg/shortscan/shortscan.go
+
+# Mark as resolved and continue
+git add pkg/shortscan/shortscan.go
+git merge --continue
+# or
+git rebase --continue
+```
+
+**Need to undo last commit:**
+```bash
+# Undo commit but keep changes
+git reset --soft HEAD~1
+
+# Undo commit and discard changes
+git reset --hard HEAD~1
+```
+
+**Accidentally pushed to wrong remote:**
+```bash
+# This won't work if upstream is set to no-push (good!)
+# But if you need to delete from origin:
+git push origin --delete branch-name
+```
+
+### Example: Complete Fork Setup
+
+Here's a complete example workflow:
+
+```bash
+# 1. Fork on GitHub, then clone
+git clone https://github.com/yourusername/shortscan.git
+cd shortscan
+
+# 2. Setup remotes
+git remote add upstream https://github.com/bitquark/shortscan.git
+git remote set-url --push upstream no-push
+
+# 3. Create custom branch
+git checkout -b merge-upstream-prs upstream/main
+
+# 4. Fetch and apply PRs
+git fetch upstream pull/16/head:pr-16
+git fetch upstream pull/23/head:pr-23
+git fetch upstream pull/24/head:pr-24
+git merge pr-16
+git merge pr-23
+git merge pr-24
+
+# 5. Add custom features
+# ... make your changes ...
+git add .
+git commit -m "Add custom enhancements"
+
+# 6. Update README
+nano README.md
+git add README.md
+git commit -m "Document custom fork"
+
+# 7. Push to your fork
+git push -u origin merge-upstream-prs
+
+# 8. Build and use
+go build ./cmd/shortscan
+./shortscan -R -w wordlist.txt http://example.com/
+```
+
+Now you have a fully documented, maintainable custom fork! 🎉
+
 ## Functionality
 
 Shortscan is designed to quickly determine which files with short filenames exist on an IIS webserver. Once a short filename has been identified the tool will try to automatically identify the full filename.
