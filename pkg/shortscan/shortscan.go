@@ -85,6 +85,7 @@ type attackConfig struct {
 type resultOutput struct {
 	Type      string `json:"type"`
 	FullMatch bool   `json:"fullmatch"`
+	Tentative bool   `json:"tentative"`
 	BaseUrl   string `json:"baseurl"`
 	File      string `json:"shortfile"`
 	Ext       string `json:"shortext"`
@@ -156,6 +157,7 @@ type arguments struct {
 	Characters   string   `arg:"-C" help:"filename characters to enumerate" default:"JFKGOTMYVHSPCANDXLRWEBQUIZ8549176320-_()&'!#$%@^{}~"`
 	Autocomplete string   `arg:"-a" help:"autocomplete detection mode (auto = autoselect; method = HTTP method magic; status = HTTP status; distance = Levenshtein distance; none = disable)" placeholder:"mode" default:"auto"`
 	IsVuln       bool     `arg:"-V" help:"bail after determining whether the service is vulnerable" default:"false"`
+	RelaxMatch   bool     `arg:"-R" help:"relax final negative match check and report tentative matches (useful for Jakarta/CFM files)" default:"false"`
 }
 
 func (arguments) Version() string {
@@ -174,7 +176,6 @@ func pathEscape(url string) string {
 	return strings.Replace(nurl.QueryEscape(url), "+", "%20", -1)
 }
 
-<<<<<<< HEAD
 // Helper variable to the requestDelay function, keeps track of the time since the last request
 var lastRequestTime time.Time
 
@@ -188,24 +189,24 @@ func delayRequest() {
 
 	// Update last request time
 	lastRequestTime = time.Now()
-=======
-// replace bin::$INDEX_ALLOCATION to /(S(x))/b/(S(x))in/ to download .DLL
+}
+
+// replace bin::$INDEX_ALLOCATION to /(S(d))/b/(S(d))in/ to download .DLL
 func replaceBinALLOCATION(url string) string {
 	u, _ := nurl.Parse(url)
 	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
 	lastSegment := segments[len(segments)-1]
 
-	if lastSegment == "bin::$INDEX_ALLOCATION" {
+	if strings.EqualFold(lastSegment, "bin::$INDEX_ALLOCATION") {
 		newPath := strings.Join(segments[:len(segments)-1], "/")
 		if newPath == "" {
-			newPath = "(S(x))/b/(S(x))in/"
+			newPath = "(S(d))/b/(S(d))in/"
 		} else {
-			newPath += "/(S(x))/b/(S(x))in/"
+			newPath += "/(S(d))/b/(S(d))in/"
 		}
 		url = u.Scheme + "://" + u.Host + "/" + newPath
 	}
 	return url
->>>>>>> pr-16
 }
 
 // fetch requests the given URL and returns an HTTP response object, handling retries gracefully
@@ -539,6 +540,7 @@ func enumerate(sem chan struct{}, wg *sync.WaitGroup, hc *http.Client, st *httpS
 							o := resultOutput{
 								Type:      "result",
 								FullMatch: fnr != "",
+								Tentative: false,
 								BaseUrl:   br.url,
 								File:      br.file,
 								Tilde:     br.tilde,
@@ -552,9 +554,52 @@ func enumerate(sem chan struct{}, wg *sync.WaitGroup, hc *http.Client, st *httpS
 
 					} else if err == nil && len(br.ext) > 0 {
 
-						// This gets hit if the full match response is the same as the negative match (may need future work)
-						log.WithFields(log.Fields{"status": res.StatusCode, "statusNeg": mk.statusNeg, "filename": br.file + br.tilde + br.ext + ac.suffix}).
-							Debug("Possible hit, but status is the same as a negative match")
+						// This gets hit if the full match response is the same as the negative match
+						if args.RelaxMatch {
+							// When RelaxMatch is enabled, treat this as a tentative match
+							log.WithFields(log.Fields{"status": res.StatusCode, "statusNeg": mk.statusNeg, "filename": br.file + br.tilde + br.ext + ac.suffix}).
+								Info("Tentative match (status matches negative)")
+
+							// Indicate which parts of the filename are uncertain
+							fn, fe := br.file, br.ext
+							if len(fn) >= 6 {
+								fn = fn + "?"
+							}
+							if len(fe) >= 4 {
+								fe = fe + "?"
+							}
+
+							// Output the tentative match
+							if args.Output == "human" {
+								var fp string
+								if len(br.file) < 6 {
+									fn = color.YellowString(fn)
+								}
+								if len(br.ext) < 4 {
+									fe = color.YellowString(fe)
+								}
+								fp = strings.Replace(fn+fe, "?", color.HiBlackString("?"), -1)
+								printHuman(fmt.Sprintf("%-20s %-28s %s", br.file+br.tilde+br.ext, fp, color.YellowString("[tentative]")))
+							} else {
+								// Output JSON result if requested
+								o := resultOutput{
+									Type:      "result",
+									FullMatch: false,
+									Tentative: true,
+									BaseUrl:   br.url,
+									File:      br.file,
+									Tilde:     br.tilde,
+									Ext:       br.ext,
+									Partname:  fn + fe,
+									Fullname:  "",
+								}
+								printJSON(o)
+							}
+						} else {
+							// Original behavior: just log as debug
+							log.WithFields(log.Fields{"status": res.StatusCode, "statusNeg": mk.statusNeg, "filename": br.file + br.tilde + br.ext + ac.suffix}).
+								Debug("Possible hit, but status is the same as a negative match")
+						}
 
 					}
 
