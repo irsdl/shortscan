@@ -143,7 +143,7 @@ var requestDelay time.Duration
 // Command-line arguments and help
 type arguments struct {
 	Urls         []string `arg:"positional,required" help:"url to scan (multiple URLs can be provided; a file containing URLs can be specified with an «at» prefix, for example: @urls.txt)" placeholder:"URL"`
-	Wordlist     string   `arg:"-w" help:"combined wordlist + rainbow table generated with shortutil" placeholder:"FILE"`
+	Wordlists    []string `arg:"--wordlist,-w,separate" help:"combined wordlist + rainbow table generated with shortutil (can be specified multiple times)" placeholder:"FILE"`
 	Headers      []string `arg:"--header,-H,separate" help:"header to send with each request (use multiple times for multiple headers)"`
 	Concurrency  int      `arg:"-c" help:"number of requests to make at once" default:"20"`
 	Timeout      int      `arg:"-t" help:"per-request timeout in seconds" placeholder:"SECONDS" default:"10"`
@@ -1121,6 +1121,122 @@ func Scan(urls []string, hc *http.Client, st *httpStats, wc wordlistConfig, mk m
 
 }
 
+// loadWordlist loads a single wordlist file and returns its records and format type
+func loadWordlist(filePath string) ([]wordlistRecord, bool, error) {
+	var records []wordlistRecord
+	var isRainbow bool
+
+	// Open the file
+	fh, err := os.Open(filePath)
+	if err != nil {
+		return nil, false, err
+	}
+	defer fh.Close()
+
+	// Scan the file
+	scanner := bufio.NewScanner(fh)
+	lineNum := 0
+	for scanner.Scan() {
+		line := scanner.Text()
+
+		// Check first line for rainbow table magic value
+		if lineNum == 0 && line == rainbowMagic {
+			isRainbow = true
+			lineNum++
+			continue
+		}
+
+		// Skip blank lines and comments
+		if len(line) == 0 || line[0] == '#' {
+			lineNum++
+			continue
+		}
+
+		// Parse based on format
+		if isRainbow {
+			// Rainbow table format: checksum\tfile83\text83\tfilename\textension
+			if strings.Count(line, "\t") != 4 {
+				return nil, false, fmt.Errorf("invalid rainbow table entry at line %d: incorrect tab count", lineNum)
+			}
+
+			parts := strings.Split(line, "\t")
+			checksum, f83, e83, filename, extension := parts[0], parts[1], parts[2], parts[3], parts[4]
+			if len(extension) > 0 {
+				extension = "." + extension
+			}
+			records = append(records, wordlistRecord{checksum, filename, extension, f83, e83})
+
+		} else {
+			// Plain text format: filename.extension
+			var r wordlistRecord
+			if p := strings.LastIndex(line, "."); p > 0 && line[0] != '.' {
+				// Has extension
+				filename, ext := line[:p], line[p:]
+				_, f83, e83 := shortutil.Gen8dot3(filename, ext)
+				r = wordlistRecord{"", filename, ext, f83, e83}
+			} else {
+				// No extension (or starts with dot)
+				_, f83, _ := shortutil.Gen8dot3(line, "")
+				r = wordlistRecord{"", line, "", f83, ""}
+			}
+			records = append(records, r)
+		}
+
+		lineNum++
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, false, err
+	}
+
+	return records, isRainbow, nil
+}
+
+// mergeWordlists merges multiple wordlists with deduplication, prioritizing rainbow table entries
+func mergeWordlists(wordlists [][]wordlistRecord, rainbowFlags []bool) ([]wordlistRecord, int, bool) {
+	// Use map for deduplication with key = filename + extension
+	recordMap := make(map[string]wordlistRecord)
+	duplicateCount := 0
+	hasRainbow := false
+
+	// Check if any wordlist is a rainbow table
+	for _, isRainbow := range rainbowFlags {
+		if isRainbow {
+			hasRainbow = true
+			break
+		}
+	}
+
+	// Merge all wordlists
+	for i, records := range wordlists {
+		isRainbow := rainbowFlags[i]
+
+		for _, record := range records {
+			key := record.filename + record.extension
+
+			if existing, exists := recordMap[key]; exists {
+				duplicateCount++
+				// Priority: rainbow table entries override plain text entries
+				if isRainbow && existing.checksums == "" {
+					// Current is rainbow, existing is plain text - override
+					recordMap[key] = record
+				}
+				// Otherwise keep existing (either both are rainbow, both are plain, or existing is rainbow)
+			} else {
+				recordMap[key] = record
+			}
+		}
+	}
+
+	// Convert map to slice
+	merged := make([]wordlistRecord, 0, len(recordMap))
+	for _, record := range recordMap {
+		merged = append(merged, record)
+	}
+
+	return merged, duplicateCount, hasRainbow
+}
+
 // Run kicks off scans from the command line
 func Run() {
 
@@ -1222,76 +1338,97 @@ func Run() {
 	// Compile the checksum detection regex
 	checksumRegex = regexp.MustCompile(".{1,2}[0-9A-F]{4}")
 
-	// Select the wordlist
-	var s *bufio.Scanner
-	if args.Wordlist != "" {
-		log.WithFields(log.Fields{"file": args.Wordlist}).Info("Using custom wordlist")
-		fh, err := os.Open(args.Wordlist)
-		if err != nil {
-			log.WithFields(log.Fields{"err": err}).Fatal("Unable to open wordlist")
+	// Load wordlist(s)
+	if len(args.Wordlists) > 0 {
+		// Load multiple custom wordlists
+		var allWordlists [][]wordlistRecord
+		var rainbowFlags []bool
+
+		for _, filePath := range args.Wordlists {
+			log.WithFields(log.Fields{"file": filePath}).Info("Loading wordlist")
+			records, isRainbow, err := loadWordlist(filePath)
+			if err != nil {
+				log.WithFields(log.Fields{"file": filePath, "err": err}).Fatal("Unable to load wordlist")
+			}
+			allWordlists = append(allWordlists, records)
+			rainbowFlags = append(rainbowFlags, isRainbow)
 		}
-		s = bufio.NewScanner(fh)
+
+		// Merge wordlists with deduplication
+		merged, duplicates, hasRainbow := mergeWordlists(allWordlists, rainbowFlags)
+		wc.wordlist = merged
+		wc.isRainbow = hasRainbow
+
+		// Log results
+		if len(args.Wordlists) == 1 {
+			log.WithFields(log.Fields{"entries": len(merged)}).Info("Loaded wordlist")
+		} else {
+			if duplicates > 0 {
+				log.WithFields(log.Fields{"entries": len(merged), "files": len(args.Wordlists), "duplicates": duplicates}).Info("Loaded unique entries from wordlists")
+			} else {
+				log.WithFields(log.Fields{"entries": len(merged), "files": len(args.Wordlists)}).Info("Loaded entries from wordlists")
+			}
+		}
+
+		if hasRainbow {
+			log.Info("Rainbow table enabled, auto dechecksumming available")
+		}
+
 	} else {
+		// Use embedded default wordlist
 		log.Info("Using built-in wordlist")
 		fh, _ := defaultWordlist.Open("resources/wordlist.txt")
-		s = bufio.NewScanner(fh)
-	}
+		scanner := bufio.NewScanner(fh)
 
-	// Read the wordlist into memory
-	n := 0
-	for s.Scan() {
+		lineNum := 0
+		for scanner.Scan() {
+			line := scanner.Text()
 
-		// Read the line
-		line := s.Text()
-
-		// Check the first line for the rainbow table magic value
-		if n == 0 && line == rainbowMagic {
-			wc.isRainbow = true
-			log.Info("Rainbow table provided, enabling auto dechecksumming")
-			continue
-		}
-
-		// Skip blank lines and comments
-		if l := len(line); l == 0 || line[0] == '#' {
-			continue
-		}
-
-		// Add the line to the wordlist
-		if wc.isRainbow {
-
-			// Check tab count
-			if strings.Count(line, "\t") != 4 {
-				log.WithFields(log.Fields{"line": line}).Fatal("Wordlist entry invalid (incorrect tab count)")
-				log.Fatal("")
+			// Check first line for rainbow table magic value
+			if lineNum == 0 && line == rainbowMagic {
+				wc.isRainbow = true
+				log.Info("Rainbow table provided, enabling auto dechecksumming")
+				lineNum++
+				continue
 			}
 
-			// Split the line and add the word
-			c := strings.Split(line, "\t")
-			f, e, f83, e83 := c[3], c[4], c[1], c[2]
-			if len(e) > 0 {
-				e = "." + e
+			// Skip blank lines and comments
+			if len(line) == 0 || line[0] == '#' {
+				lineNum++
+				continue
 			}
-			wc.wordlist = append(wc.wordlist, wordlistRecord{c[0], f, e, f83, e83})
 
-		} else {
+			// Add the line to the wordlist
+			if wc.isRainbow {
+				// Check tab count
+				if strings.Count(line, "\t") != 4 {
+					log.WithFields(log.Fields{"line": line}).Fatal("Wordlist entry invalid (incorrect tab count)")
+				}
 
-			// Split the line into file and extension and generate an 8.3 version
-			var r wordlistRecord
-			if p := strings.LastIndex(line, "."); p > 0 && line[0] != '.' {
-				f, e := line[:p], line[p:]
-				_, f83, e83 := shortutil.Gen8dot3(f, e)
-				r = wordlistRecord{"", f, e, f83, e83}
+				// Split the line and add the word
+				c := strings.Split(line, "\t")
+				f, e, f83, e83 := c[3], c[4], c[1], c[2]
+				if len(e) > 0 {
+					e = "." + e
+				}
+				wc.wordlist = append(wc.wordlist, wordlistRecord{c[0], f, e, f83, e83})
+
 			} else {
-				_, f83, _ := shortutil.Gen8dot3(line, "")
-				r = wordlistRecord{"", line, "", f83, ""}
+				// Split the line into file and extension and generate an 8.3 version
+				var r wordlistRecord
+				if p := strings.LastIndex(line, "."); p > 0 && line[0] != '.' {
+					f, e := line[:p], line[p:]
+					_, f83, e83 := shortutil.Gen8dot3(f, e)
+					r = wordlistRecord{"", f, e, f83, e83}
+				} else {
+					_, f83, _ := shortutil.Gen8dot3(line, "")
+					r = wordlistRecord{"", line, "", f83, ""}
+				}
+				wc.wordlist = append(wc.wordlist, r)
 			}
-			wc.wordlist = append(wc.wordlist, r)
 
+			lineNum++
 		}
-
-		// Next
-		n += 1
-
 	}
 
 	// Let's go!

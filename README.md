@@ -25,6 +25,7 @@ Additional features implemented in this fork:
 
 | Feature | Description |
 |---------|-------------|
+| Multiple Wordlists (`-w`) | Support for specifying multiple wordlist files using multiple `-w` flags. Wordlists are merged with automatic deduplication. Supports mixing plain text and rainbow table formats. Rainbow table entries take priority when duplicates are found. |
 | Relaxed Match Mode (`-R`) | Enables detection of tentative matches where the final status matches the negative marker. Useful for Jakarta/CFM files that can be loaded via their 8.3 short filenames. Tentative matches are marked with yellow color in human output and `"tentative": true` in JSON output. |
 | Case-insensitive `INDEX_ALLOCATION` | The `replaceBinALLOCATION()` function now uses case-insensitive matching for `bin::$INDEX_ALLOCATION` paths. |
 | WAF Evasion | Changed session identifier from `(S(x))` to `(S(d))` to avoid detection by sensitive WAFs. |
@@ -118,6 +119,18 @@ To enable relaxed matching for Jakarta/CFM files (reports tentative matches):
 ```
 shortscan -R http://example.org/  # Enable relaxed match mode
 shortscan -R -v 1 http://example.org/  # With debug logging to see status details
+```
+
+To use multiple wordlists (supports both plain text and rainbow tables):
+```
+# Use multiple wordlists - they will be merged with deduplication
+shortscan -w custom.txt -w pkg/shortscan/resources/dll.txt http://example.org/
+
+# Mix plain text and rainbow tables (rainbow entries take priority)
+shortscan -w pkg/shortscan/resources/wordlist.txt -w custom_dll.txt http://example.org/
+
+# Combine multiple specialized wordlists
+shortscan -w aspx_files.txt -w dll_files.txt -w config_files.txt http://example.org/
 ```
 
 ### Advanced features
